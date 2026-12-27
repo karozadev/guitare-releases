@@ -1,0 +1,37 @@
+# Le dépôt privé envoie les fichiers sur une branche depot/vX.Y.Z. Ce pipeline crée la version, puis efface la branche.
+name: Publier
+
+on:
+  push:
+    branches: ['depot/v*']
+
+permissions:
+  contents: write
+
+jobs:
+  publier:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Vérifier les fichiers
+        run: |
+          python3 - <<'PY'
+          import hashlib, json, os
+          from pathlib import Path
+          depot = Path("depot")
+          d = json.loads((depot / "version.json").read_text())
+          assert os.environ["GITHUB_REF_NAME"] == f"depot/v{d['version']}", "version inattendue"
+          attendus = {f["name"]: f["sha256"] for f in d["files"].values()}
+          assert {p.name for p in depot.iterdir()} == {*attendus, "version.json"}, "fichiers inattendus"
+          for nom, empreinte in attendus.items():
+              assert hashlib.sha256((depot / nom).read_bytes()).hexdigest() == empreinte, nom
+          Path("notes.md").write_text(d["notes"] + "\n")
+          PY
+      - name: Créer la version
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version="${GITHUB_REF_NAME#depot/}"
+          gh release create "$version" depot/* --target main --title "Guitare ${version#v}" --notes-file notes.md --latest
+          gh api -X DELETE "repos/$GITHUB_REPOSITORY/git/refs/heads/$GITHUB_REF_NAME"
